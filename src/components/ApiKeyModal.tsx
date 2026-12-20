@@ -161,7 +161,7 @@ export function ApiKeyModal({
             )}
 
             <p className="text-xs text-slate-500 leading-relaxed">
-              Stored locally in your browser&apos;s localStorage and sent only with your generation requests. We never keep a copy on our server.
+              Stored locally in your browser&apos;s localStorage and sent directly from your browser to Google&apos;s Gemini API. Use a personal key on trusted devices.
             </p>
           </div>
 

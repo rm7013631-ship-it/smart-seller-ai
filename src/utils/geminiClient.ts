@@ -1,17 +1,7 @@
-import dotenv from "dotenv";
-import express from "express";
-import fs from "fs";
-import path from "path";
 import { GoogleGenAI } from "@google/genai";
-import { fileURLToPath } from "url";
+import type { ToolId } from "../types";
 
-dotenv.config();
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-const MODEL_NAME = "gemini-3.5-flash-lite";
-const PORT = Number(process.env.PORT) || 3000;
+export const MODEL_NAME = "gemini-3.5-flash-lite";
 const MAX_FIELD_LEN = 1200;
 
 const ALLOWED_LANGUAGES = new Set(["English", "Bengali", "Hindi"]);
@@ -19,12 +9,29 @@ const ALLOWED_PLATFORMS = new Set(["Facebook", "Instagram", "YouTube Shorts", "T
 const ALLOWED_TONES = new Set(["Exciting", "Professional", "Urgent/Offer"]);
 const ALLOWED_PROMPT_FORMATS = new Set(["Both", "Image", "Video"]);
 
+export interface GenerationSpec {
+  systemInstruction: string;
+  prompt: string;
+  schema: Record<string, unknown>;
+}
+
+export class GeminiClientError extends Error {
+  code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "GeminiClientError";
+    this.code = code;
+  }
+}
+
 function sanitizeText(value: unknown, maxLen = MAX_FIELD_LEN): string {
   if (typeof value !== "string") return "";
   return value.trim().slice(0, maxLen);
 }
 
-function buildListingRequest(payload: Record<string, unknown>) {
+export function buildListingSpec(
+  payload: Record<string, unknown>
+): GenerationSpec | { error: string } {
   const productName = sanitizeText(payload.productName, 200);
   const features = sanitizeText(payload.features, MAX_FIELD_LEN);
   const targetAudience = sanitizeText(payload.targetAudience, 300);
@@ -32,7 +39,9 @@ function buildListingRequest(payload: Record<string, unknown>) {
   const language = ALLOWED_LANGUAGES.has(languageRaw) ? languageRaw : "English";
 
   if (!productName || !features || !targetAudience) {
-    return { error: "Please fill in Product Name, Key Features/Material, and Target Audience." };
+    return {
+      error: "Please fill in Product Name, Key Features/Material, and Target Audience.",
+    };
   }
 
   const systemInstruction =
@@ -61,7 +70,10 @@ function buildListingRequest(payload: Record<string, unknown>) {
         items: { type: "string" },
         description: "Exactly 5 attractive, benefit-driven bullet points",
       },
-      description: { type: "string", description: "Detailed multi-paragraph product description" },
+      description: {
+        type: "string",
+        description: "Detailed multi-paragraph product description",
+      },
       keywords: {
         type: "array",
         items: { type: "string" },
@@ -71,10 +83,12 @@ function buildListingRequest(payload: Record<string, unknown>) {
     required: ["title", "bulletPoints", "description", "keywords"],
   };
 
-  return { systemInstruction, prompt, schema, language };
+  return { systemInstruction, prompt, schema };
 }
 
-function buildSocialRequest(payload: Record<string, unknown>) {
+export function buildSocialSpec(
+  payload: Record<string, unknown>
+): GenerationSpec | { error: string } {
   const productName = sanitizeText(payload.productName, 200);
   const platformRaw = sanitizeText(payload.platform, 40);
   const toneRaw = sanitizeText(payload.tone, 40);
@@ -124,7 +138,9 @@ function buildSocialRequest(payload: Record<string, unknown>) {
   return { systemInstruction, prompt, schema };
 }
 
-function buildMediaPromptRequest(payload: Record<string, unknown>) {
+export function buildMediaPromptSpec(
+  payload: Record<string, unknown>
+): GenerationSpec | { error: string } {
   const idea = sanitizeText(payload.idea, MAX_FIELD_LEN);
   const formatRaw = sanitizeText(payload.format, 40);
   const format = ALLOWED_PROMPT_FORMATS.has(formatRaw) ? formatRaw : "Both";
@@ -144,7 +160,7 @@ function buildMediaPromptRequest(payload: Record<string, unknown>) {
     "You are an expert commercial art director and AI prompt engineer. You craft vivid, richly detailed, production-ready prompts optimized for modern AI image and video generators (camera lens, lighting, surface texture, composition, color grading, and motion cues for video).";
 
   const prompt = [
-    `Create high-converting AI image/video generation prompts for the following idea:`,
+    "Create high-converting AI image/video generation prompts for the following idea:",
     `Product / Scene Idea: ${idea}`,
     formatGuidance,
     "",
@@ -180,7 +196,7 @@ function buildMediaPromptRequest(payload: Record<string, unknown>) {
   return { systemInstruction, prompt, schema };
 }
 
-function classifyGeminiError(err: unknown): { status: number; code: string; message: string } {
+export function classifyGeminiError(err: unknown): { code: string; message: string } {
   const rawMessage = err instanceof Error ? err.message : String(err ?? "Unknown error");
   const upper = rawMessage.toUpperCase();
   const statusHint =
@@ -196,179 +212,135 @@ function classifyGeminiError(err: unknown): { status: number; code: string; mess
     (statusHint === 400 && upper.includes("API_KEY"))
   ) {
     return {
-      status: 401,
       code: "INVALID_API_KEY",
-      message: "Your Gemini API key appears invalid. Double-check the key in API Key Settings and try again.",
+      message:
+        "Your Gemini API key appears invalid. Double-check the key in API Key Settings and try again.",
     };
   }
 
   if (upper.includes("PERMISSION_DENIED") || statusHint === 403) {
     return {
-      status: 403,
       code: "INVALID_API_KEY",
-      message: "Access was denied for this Gemini API key. Verify it is active and has Gemini API access enabled.",
+      message:
+        "Access was denied for this Gemini API key. Verify it is active and has Gemini API access enabled.",
     };
   }
 
   if (upper.includes("RESOURCE_EXHAUSTED") || statusHint === 429) {
     return {
-      status: 429,
       code: "RATE_LIMITED",
-      message: "Gemini API quota or rate limit reached for this key. Wait a moment or check your Google AI Studio quota.",
+      message:
+        "Gemini API quota or rate limit reached for this key. Wait a moment or check your Google AI Studio quota.",
     };
   }
 
   if (upper.includes("NOT_FOUND") || statusHint === 404) {
     return {
-      status: 404,
       code: "MODEL_NOT_FOUND",
       message: `The requested model (${MODEL_NAME}) was not found for this API key. Check your key permissions in Google AI Studio.`,
     };
   }
 
+  if (upper.includes("FAILED TO FETCH") || upper.includes("NETWORK")) {
+    return {
+      code: "NETWORK_ERROR",
+      message:
+        "Could not reach the Gemini API. Check your internet connection or browser extensions blocking googleapis.com, then try again.",
+    };
+  }
+
   return {
-    status: 502,
     code: "GENERATION_FAILED",
-    message: "Failed to generate content from Gemini. Please check your connection and API key, then try again.",
+    message:
+      "Failed to generate content from Gemini. Please check your connection and API key, then try again.",
   };
 }
 
-async function startServer() {
-  const app = express();
-  app.use(express.json({ limit: "64kb" }));
-
-  app.get("/api/health", (_req, res) => {
-    res.json({ ok: true, model: MODEL_NAME });
-  });
-
-  app.post("/api/generate", async (req, res) => {
-    const headerKey = req.header("x-gemini-api-key");
-    const apiKey = typeof headerKey === "string" ? headerKey.trim() : "";
-
-    if (!apiKey) {
-      res.status(401).json({
-        code: "MISSING_API_KEY",
-        error: "Your Gemini API key is missing. Open API Key Settings to add your free key.",
-      });
-      return;
-    }
-
-    if (apiKey.length < 15 || apiKey.length > 256 || /\s/.test(apiKey)) {
-      res.status(400).json({
-        code: "INVALID_API_KEY",
-        error: "The saved Gemini API key format looks invalid. Paste your full key from Google AI Studio.",
-      });
-      return;
-    }
-
-    const body = req.body && typeof req.body === "object" ? (req.body as Record<string, unknown>) : {};
-    const tool = typeof body.tool === "string" ? body.tool : "";
-    const payload =
-      body.payload && typeof body.payload === "object"
-        ? (body.payload as Record<string, unknown>)
-        : {};
-
-    let spec:
-      | { error: string }
-      | { systemInstruction: string; prompt: string; schema: Record<string, unknown> };
-
-    if (tool === "listing") {
-      spec = buildListingRequest(payload);
-    } else if (tool === "social") {
-      spec = buildSocialRequest(payload);
-    } else if (tool === "media") {
-      spec = buildMediaPromptRequest(payload);
-    } else {
-      res.status(400).json({ code: "INVALID_TOOL", error: "Unknown generator tool selected." });
-      return;
-    }
-
-    if ("error" in spec) {
-      res.status(400).json({ code: "VALIDATION_ERROR", error: spec.error });
-      return;
-    }
-
-    try {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: { headers: { "User-Agent": "aistudio-build" } },
-      });
-
-      const interaction = await ai.interactions.create({
-        model: MODEL_NAME,
-        input: spec.prompt,
-        system_instruction: spec.systemInstruction,
-        store: false,
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema: spec.schema,
-        },
-      });
-
-      const rawText = interaction.output_text?.trim() ?? "";
-      if (!rawText) {
-        res.status(502).json({
-          code: "EMPTY_RESPONSE",
-          error: "Gemini returned an empty response. Please try again with more descriptive input.",
-        });
-        return;
-      }
-
-      const cleaned = rawText
-        .replace(/^```(?:json)?\s*/i, "")
-        .replace(/\s*```$/, "")
-        .trim();
-
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(cleaned);
-      } catch {
-        res.status(502).json({
-          code: "PARSE_ERROR",
-          error: "Gemini returned an unexpected format. Please click Generate again.",
-        });
-        return;
-      }
-
-      res.json({
-        tool,
-        model: MODEL_NAME,
-        result: parsed,
-        generatedAt: new Date().toISOString(),
-      });
-    } catch (err) {
-      const mapped = classifyGeminiError(err);
-      res.status(mapped.status).json({
-        code: mapped.code,
-        error: mapped.message,
-      });
-    }
-  });
-
-  const isProd = process.env.NODE_ENV === "production";
-  const distDir = path.resolve(__dirname, "dist");
-
-  if (!isProd) {
-    const { createServer: createViteServer } = await import("vite");
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: "spa",
-    });
-    app.use(vite.middlewares);
-  } else if (fs.existsSync(distDir)) {
-    app.use(express.static(distDir));
-    app.get("*", (_req, res) => {
-      res.sendFile(path.join(distDir, "index.html"));
-    });
-  }
-
-  app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Smart Seller AI server running on http://localhost:${PORT}`);
-  });
+export function stripJsonCodeFence(rawText: string): string {
+  return rawText
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/, "")
+    .trim();
 }
 
-startServer().catch((err) => {
-  console.error("Failed to start server:", err);
-  process.exit(1);
-});
+export async function generateWithGemini(
+  tool: ToolId,
+  payload: Record<string, unknown>,
+  rawApiKey: string
+): Promise<{ result: unknown; generatedAt: string }> {
+  const apiKey = rawApiKey.trim();
+
+  if (!apiKey) {
+    throw new GeminiClientError(
+      "MISSING_API_KEY",
+      "Your Gemini API key is missing. Open API Key Settings to add your free key."
+    );
+  }
+
+  if (apiKey.length < 15 || apiKey.length > 256 || /\s/.test(apiKey)) {
+    throw new GeminiClientError(
+      "INVALID_API_KEY",
+      "The saved Gemini API key format looks invalid. Paste your full key from Google AI Studio."
+    );
+  }
+
+  let spec: GenerationSpec | { error: string };
+  if (tool === "listing") {
+    spec = buildListingSpec(payload);
+  } else if (tool === "social") {
+    spec = buildSocialSpec(payload);
+  } else {
+    spec = buildMediaPromptSpec(payload);
+  }
+
+  if ("error" in spec) {
+    throw new GeminiClientError("VALIDATION_ERROR", spec.error);
+  }
+
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+
+    const interaction = await ai.interactions.create({
+      model: MODEL_NAME,
+      input: spec.prompt,
+      system_instruction: spec.systemInstruction,
+      store: false,
+      response_format: {
+        type: "text",
+        mime_type: "application/json",
+        schema: spec.schema,
+      },
+    });
+
+    const rawText = interaction.output_text?.trim() ?? "";
+    if (!rawText) {
+      throw new GeminiClientError(
+        "EMPTY_RESPONSE",
+        "Gemini returned an empty response. Please try again with more descriptive input."
+      );
+    }
+
+    const cleaned = stripJsonCodeFence(rawText);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(cleaned);
+    } catch {
+      throw new GeminiClientError(
+        "PARSE_ERROR",
+        "Gemini returned an unexpected format. Please click Generate again."
+      );
+    }
+
+    return {
+      result: parsed,
+      generatedAt: new Date().toISOString(),
+    };
+  } catch (err) {
+    if (err instanceof GeminiClientError) {
+      throw err;
+    }
+    const mapped = classifyGeminiError(err);
+    throw new GeminiClientError(mapped.code, mapped.message);
+  }
+}

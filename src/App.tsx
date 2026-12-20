@@ -39,6 +39,7 @@ import {
   validateMediaForm,
   validateSocialForm,
 } from "./utils/sellerLogic";
+import { generateWithGemini, GeminiClientError } from "./utils/geminiClient";
 import { ApiKeyModal } from "./components/ApiKeyModal";
 import { HistoryView } from "./components/HistoryView";
 import {
@@ -189,40 +190,14 @@ export default function App() {
       setApiErrorByTool((prev) => ({ ...prev, [tool]: null }));
 
       try {
-        const headers: Record<string, string> = {
-          "Content-Type": "application/json",
-        };
-        if (apiKey.trim()) {
-          headers["x-gemini-api-key"] = apiKey.trim();
-        }
-
-        const response = await fetch("/api/generate", {
-          method: "POST",
-          headers,
-          body: JSON.stringify({ tool, payload }),
-        });
-
-        const json = (await response.json().catch(() => null)) as
-          | { code?: string; error?: string; result?: unknown; generatedAt?: string }
-          | null;
-
-        if (!response.ok) {
-          setApiErrorByTool((prev) => ({
-            ...prev,
-            [tool]: {
-              code: json?.code,
-              message:
-                json?.error ||
-                "Something went wrong while calling Gemini. Please try again.",
-            },
-          }));
-          return;
-        }
-
-        const createdAt = json?.generatedAt ?? new Date().toISOString();
+        const { result, generatedAt: createdAt } = await generateWithGemini(
+          tool,
+          payload,
+          apiKey
+        );
 
         if (tool === "listing") {
-          const normalized = normalizeListingResult(json?.result);
+          const normalized = normalizeListingResult(result);
           if (!normalized) {
             setApiErrorByTool((prev) => ({
               ...prev,
@@ -247,7 +222,7 @@ export default function App() {
           };
           persistHistory(addHistoryRecord(history, record, MAX_HISTORY_ITEMS));
         } else if (tool === "social") {
-          const normalized = normalizeSocialResult(json?.result);
+          const normalized = normalizeSocialResult(result);
           if (!normalized) {
             setApiErrorByTool((prev) => ({
               ...prev,
@@ -272,7 +247,7 @@ export default function App() {
           };
           persistHistory(addHistoryRecord(history, record, MAX_HISTORY_ITEMS));
         } else {
-          const normalized = normalizeMediaResult(json?.result);
+          const normalized = normalizeMediaResult(result);
           if (!normalized) {
             setApiErrorByTool((prev) => ({
               ...prev,
@@ -298,15 +273,22 @@ export default function App() {
           };
           persistHistory(addHistoryRecord(history, record, MAX_HISTORY_ITEMS));
         }
-      } catch {
-        setApiErrorByTool((prev) => ({
-          ...prev,
-          [tool]: {
-            code: "NETWORK_ERROR",
-            message:
-              "Could not reach the server. Check your internet connection and try again.",
-          },
-        }));
+      } catch (err) {
+        if (err instanceof GeminiClientError) {
+          setApiErrorByTool((prev) => ({
+            ...prev,
+            [tool]: { code: err.code, message: err.message },
+          }));
+        } else {
+          setApiErrorByTool((prev) => ({
+            ...prev,
+            [tool]: {
+              code: "GENERATION_FAILED",
+              message:
+                "Could not reach the Gemini API. Check your internet connection and API key, then try again.",
+            },
+          }));
+        }
       } finally {
         setLoadingByTool((prev) => ({ ...prev, [tool]: false }));
       }
