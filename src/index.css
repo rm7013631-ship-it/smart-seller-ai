@@ -53,9 +53,69 @@
   animation: panel-in 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes backdrop-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes modal-scale-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes modal-scale-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(8px) scale(0.95);
+  }
+}
+
+.animate-backdrop-in {
+  animation: backdrop-in 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-backdrop-out {
+  animation: backdrop-out 200ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+.animate-modal-in {
+  animation: modal-scale-in 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-modal-out {
+  animation: modal-scale-out 200ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-toast-in,
-  .animate-panel-in {
+  .animate-panel-in,
+  .animate-backdrop-in,
+  .animate-backdrop-out,
+  .animate-modal-in,
+  .animate-modal-out {
     animation: none;
   }
 }

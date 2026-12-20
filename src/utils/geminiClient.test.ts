@@ -1,82 +1,75 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  buildListingSpec,
-  buildMediaPromptSpec,
-  buildSocialSpec,
-  classifyGeminiError,
   generateWithGemini,
+  MODEL_CANDIDATES,
   MODEL_NAME,
-  stripJsonCodeFence,
 } from "./geminiClient";
 
-test("uses gemini-3.5-flash-lite model constant", () => {
-  assert.equal(MODEL_NAME, "gemini-3.5-flash-lite");
-});
-
-test("buildListingSpec validates required fields and includes chosen language", () => {
-  const err = buildListingSpec({ productName: "", features: "", targetAudience: "" });
-  assert.ok("error" in err);
-
-  const spec = buildListingSpec({
-    productName: "Cotton Kurti",
-    features: "Breathable fabric",
-    targetAudience: "Office women",
-    language: "Bengali",
+function makeJsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
   });
-  assert.ok(!("error" in spec));
-  assert.match(spec.prompt, /Bengali/);
-  assert.match(spec.prompt, /Cotton Kurti/);
+}
+
+test("uses gemini-3.8-flash primary with fallback chain", () => {
+  assert.equal(MODEL_NAME, "gemini-3.8-flash");
+  assert.deepEqual(MODEL_CANDIDATES, [
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.1-flash-lite",
+  ]);
 });
 
-test("buildSocialSpec validates product name and includes platform and tone", () => {
-  assert.ok("error" in buildSocialSpec({ productName: "   " }));
+test("generateWithGemini posts to server /api/generate proxy", async () => {
+  let seenUrl = "";
+  let seenBody = "";
+  const fakeFetch: typeof fetch = async (input, init) => {
+    seenUrl = String(input);
+    seenBody = typeof init?.body === "string" ? init.body : "";
+    return makeJsonResponse(200, {
+      tool: "social",
+      modelUsed: "gemini-3.8-flash",
+      generatedAt: "2026-12-20T00:00:00.000Z",
+      result: { hook: "Hi", caption: "Cap", cta: "Buy", hashtags: ["#hi"] },
+    });
+  };
 
-  const spec = buildSocialSpec({
-    productName: "Smart Watch",
-    platform: "YouTube Shorts",
-    tone: "Urgent/Offer",
-    details: "50% off today",
+  const out = await generateWithGemini("social", { productName: "Lamp" }, fakeFetch);
+  assert.equal(seenUrl, "/api/generate");
+  assert.deepEqual(JSON.parse(seenBody), {
+    tool: "social",
+    payload: { productName: "Lamp" },
   });
-  assert.ok(!("error" in spec));
-  assert.match(spec.prompt, /YouTube Shorts/);
-  assert.match(spec.prompt, /Urgent\/Offer/);
+  assert.equal(out.modelUsed, "gemini-3.8-flash");
 });
 
-test("buildMediaPromptSpec enforces idea and adjusts count guidance by format", () => {
-  assert.ok("error" in buildMediaPromptSpec({ idea: "" }));
+test("generateWithGemini surfaces server error responses cleanly", async () => {
+  const fakeFetch: typeof fetch = async () =>
+    makeJsonResponse(503, {
+      code: "SERVER_KEY_MISSING",
+      error: "The server Gemini API key is not configured yet.",
+    });
 
-  const imgSpec = buildMediaPromptSpec({ idea: "Perfume bottle on slate", format: "Image" });
-  assert.ok(!("error" in imgSpec));
-  assert.match(imgSpec.prompt, /3 distinct AI IMAGE/);
-
-  const bothSpec = buildMediaPromptSpec({ idea: "Perfume bottle on slate", format: "Both" });
-  assert.ok(!("error" in bothSpec));
-  assert.match(bothSpec.prompt, /4 distinct prompts/);
-});
-
-test("stripJsonCodeFence removes markdown code fences cleanly", () => {
-  assert.equal(stripJsonCodeFence('```json\n{"a":1}\n```'), '{"a":1}');
-  assert.equal(stripJsonCodeFence('{"a":2}'), '{"a":2}');
-});
-
-test("classifyGeminiError maps common API and network failures", () => {
-  assert.equal(classifyGeminiError(new Error("API_KEY_INVALID")).code, "INVALID_API_KEY");
-  assert.equal(classifyGeminiError(new Error("RESOURCE_EXHAUSTED 429")).code, "RATE_LIMITED");
-  assert.equal(classifyGeminiError(new Error("Failed to fetch")).code, "NETWORK_ERROR");
-  assert.equal(classifyGeminiError(new Error("model NOT_FOUND")).code, "MODEL_NOT_FOUND");
-});
-
-test("generateWithGemini rejects missing or malformed keys before network call", async () => {
   await assert.rejects(
-    () => generateWithGemini("social", { productName: "Test" }, ""),
+    () => generateWithGemini("listing", { productName: "Kurti" }, fakeFetch),
     (err: unknown) =>
-      err instanceof Error && "code" in err && err.code === "MISSING_API_KEY"
+      err instanceof Error &&
+      "code" in err &&
+      err.code === "SERVER_KEY_MISSING" &&
+      err.message.includes("not configured")
   );
+});
+
+test("generateWithGemini maps fetch rejection to NETWORK_ERROR", async () => {
+  const fakeFetch: typeof fetch = async () => {
+    throw new Error("Failed to fetch");
+  };
 
   await assert.rejects(
-    () => generateWithGemini("social", { productName: "Test" }, "short key"),
+    () => generateWithGemini("media", { idea: "Mug" }, fakeFetch),
     (err: unknown) =>
-      err instanceof Error && "code" in err && err.code === "INVALID_API_KEY"
+      err instanceof Error && "code" in err && err.code === "NETWORK_ERROR"
   );
 });

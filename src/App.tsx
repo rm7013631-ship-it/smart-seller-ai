@@ -7,10 +7,8 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 import {
   Clock,
   Film,
-  KeyRound,
   Package,
   Share2,
-  ShoppingBag,
 } from "lucide-react";
 import type {
   ApiErrorState,
@@ -27,7 +25,6 @@ import type {
 } from "./types";
 import {
   addHistoryRecord,
-  API_KEY_STORAGE_KEY,
   HISTORY_STORAGE_KEY,
   MAX_HISTORY_ITEMS,
   normalizeListingResult,
@@ -40,7 +37,6 @@ import {
   validateSocialForm,
 } from "./utils/sellerLogic";
 import { generateWithGemini, GeminiClientError } from "./utils/geminiClient";
-import { ApiKeyModal } from "./components/ApiKeyModal";
 import { HistoryView } from "./components/HistoryView";
 import {
   GenerationErrorCard,
@@ -74,11 +70,15 @@ function createId(): string {
 
 export default function App() {
   const [activeView, setActiveView] = useState<ViewId>("listing");
-  const [apiKey, setApiKey] = useState<string>("");
-  const [isKeyModalOpen, setIsKeyModalOpen] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const [history, setHistory] = useState<GenerationRecord[]>([]);
+  const [history, setHistory] = useState<GenerationRecord[]>(() => {
+    try {
+      return parseStoredHistory(window.localStorage.getItem(HISTORY_STORAGE_KEY));
+    } catch {
+      return [];
+    }
+  });
 
   const [listingForm, setListingForm] = useState<ListingFormInput>({
     productName: "",
@@ -131,17 +131,6 @@ export default function App() {
   } | null>(null);
 
   useEffect(() => {
-    try {
-      const savedKey = window.localStorage.getItem(API_KEY_STORAGE_KEY);
-      if (savedKey) setApiKey(savedKey);
-      const savedHistory = window.localStorage.getItem(HISTORY_STORAGE_KEY);
-      setHistory(parseStoredHistory(savedHistory));
-    } catch {
-      // Ignore storage access errors in restricted privacy contexts
-    }
-  }, []);
-
-  useEffect(() => {
     if (!toastMessage) return;
     const timer = window.setTimeout(() => setToastMessage(null), 2200);
     return () => window.clearTimeout(timer);
@@ -160,30 +149,6 @@ export default function App() {
     }
   }, []);
 
-  const handleSaveApiKey = useCallback(
-    (cleanedKey: string) => {
-      setApiKey(cleanedKey);
-      try {
-        window.localStorage.setItem(API_KEY_STORAGE_KEY, cleanedKey);
-      } catch {
-        // Ignore storage write failure
-      }
-      setApiErrorByTool({ listing: null, social: null, media: null });
-      showToast("API key saved");
-    },
-    [showToast]
-  );
-
-  const handleClearApiKey = useCallback(() => {
-    setApiKey("");
-    try {
-      window.localStorage.removeItem(API_KEY_STORAGE_KEY);
-    } catch {
-      // Ignore storage remove failure
-    }
-    showToast("API key removed");
-  }, [showToast]);
-
   const runGeneration = useCallback(
     async (tool: ToolId, payload: Record<string, unknown>) => {
       setLoadingByTool((prev) => ({ ...prev, [tool]: true }));
@@ -192,8 +157,7 @@ export default function App() {
       try {
         const { result, generatedAt: createdAt } = await generateWithGemini(
           tool,
-          payload,
-          apiKey
+          payload
         );
 
         if (tool === "listing") {
@@ -293,7 +257,7 @@ export default function App() {
         setLoadingByTool((prev) => ({ ...prev, [tool]: false }));
       }
     },
-    [apiKey, history, persistHistory]
+    [history, persistHistory]
   );
 
   function handleListingSubmit(e: FormEvent) {
@@ -330,7 +294,6 @@ export default function App() {
     showToast("History cleared");
   }
 
-  const hasKey = apiKey.trim().length > 0;
   const pageTitle =
     activeView === "history" ? "Recent History" : TOOL_META[activeView].name;
   const pageDescription =
@@ -343,8 +306,12 @@ export default function App() {
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen bg-white border-r border-slate-200">
         <div className="h-[60px] px-5 flex items-center gap-2.5 border-b border-slate-100">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-800 text-white">
-            <ShoppingBag className="w-4 h-4" aria-hidden="true" />
+          <span className="h-9 w-9 shrink-0 overflow-hidden rounded-xl shadow-sm bg-slate-900">
+            <img
+              src="/assets/aistudio/image_3a1e7d7b_51b33e63.jpg"
+              alt="Smart Seller AI logo"
+              className="h-full w-full object-cover scale-[1.06]"
+            />
           </span>
           <span className="font-display text-base font-bold tracking-tight text-slate-900 whitespace-nowrap">
             Smart Seller AI
@@ -386,28 +353,12 @@ export default function App() {
           })}
         </nav>
 
-        <div className="p-3 border-t border-slate-100">
-          <button
-            type="button"
-            onClick={() => setIsKeyModalOpen(true)}
-            className={`w-full min-h-[44px] flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 ${
-              hasKey
-                ? "border-emerald-200 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-50"
-                : "border-indigo-200 bg-indigo-50/60 text-indigo-900 hover:bg-indigo-50"
-            }`}
-          >
-            <span className="flex items-center gap-2.5 min-w-0">
-              <KeyRound className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span className="text-xs font-semibold truncate">
-                {hasKey ? "API Key Saved" : "Add API Key"}
-              </span>
-            </span>
-            <span className="text-[11px] font-medium opacity-75 shrink-0">
-              Edit
-            </span>
-          </button>
-          <p className="mt-2.5 px-1 text-[11px] text-slate-500">
-            Powered by gemini-3.5-flash-lite
+        <div className="p-4 border-t border-slate-100">
+          <p className="text-xs font-medium text-slate-600">
+            Smart Seller Workspace
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-500">
+            Powered by gemini-3.8-flash
           </p>
         </div>
       </aside>
@@ -416,30 +367,25 @@ export default function App() {
       <div className="flex-1 flex flex-col min-w-0">
         {/* Mobile Sticky Top Header (52px) */}
         <header className="lg:hidden sticky top-0 z-30 h-[52px] flex items-center justify-between gap-4 px-4 bg-white/95 backdrop-blur-md border-b border-slate-200">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-800 text-white">
-              <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="h-8 w-8 shrink-0 overflow-hidden rounded-lg shadow-xs bg-slate-900">
+              <img
+                src="/assets/aistudio/image_3a1e7d7b_51b33e63.jpg"
+                alt="Smart Seller AI logo"
+                className="h-full w-full object-cover scale-[1.06]"
+              />
             </span>
             <span className="font-display text-sm font-bold tracking-tight text-slate-900 truncate whitespace-nowrap">
               Smart Seller AI
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setIsKeyModalOpen(true)}
-            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-              hasKey
-                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                : "border-indigo-800 bg-indigo-800 text-white"
-            }`}
-          >
-            <KeyRound className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>{hasKey ? "Key Saved" : "API Key"}</span>
-          </button>
+          <span className="text-xs font-medium text-slate-500 whitespace-nowrap shrink-0">
+            {activeView === "history" ? "History" : TOOL_META[activeView].shortName}
+          </span>
         </header>
 
-        {/* Desktop Top Header (60px) — 3-zone contract */}
+        {/* Desktop Top Header (60px) */}
         <header className="hidden lg:flex h-[60px] items-center justify-between gap-8 px-8 bg-white border-b border-slate-200 sticky top-0 z-20">
           <div className="flex items-center gap-2 text-sm whitespace-nowrap shrink-0">
             <span className="text-slate-500">Workspace</span>
@@ -449,18 +395,9 @@ export default function App() {
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setIsKeyModalOpen(true)}
-            className={`inline-flex min-h-[38px] items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-700 focus-visible:ring-offset-2 ${
-              hasKey
-                ? "border border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
-                : "bg-indigo-800 text-white hover:bg-indigo-900"
-            }`}
-          >
-            <KeyRound className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>{hasKey ? "API Key Settings" : "Set Gemini API Key"}</span>
-          </button>
+          <span className="text-xs font-medium text-slate-500 whitespace-nowrap shrink-0">
+            E-Commerce &amp; Marketing Assistant
+          </span>
         </header>
 
         {/* Scrollable Workspace */}
@@ -508,10 +445,7 @@ export default function App() {
                 {loadingByTool.listing ? (
                   <GenerationLoadingCard tool="listing" />
                 ) : apiErrorByTool.listing ? (
-                  <GenerationErrorCard
-                    error={apiErrorByTool.listing}
-                    onOpenSettings={() => setIsKeyModalOpen(true)}
-                  />
+                  <GenerationErrorCard error={apiErrorByTool.listing} />
                 ) : listingResult ? (
                   <ListingResultView
                     result={listingResult.data}
@@ -549,10 +483,7 @@ export default function App() {
                 {loadingByTool.social ? (
                   <GenerationLoadingCard tool="social" />
                 ) : apiErrorByTool.social ? (
-                  <GenerationErrorCard
-                    error={apiErrorByTool.social}
-                    onOpenSettings={() => setIsKeyModalOpen(true)}
-                  />
+                  <GenerationErrorCard error={apiErrorByTool.social} />
                 ) : socialResult ? (
                   <SocialResultView
                     result={socialResult.data}
@@ -590,10 +521,7 @@ export default function App() {
                 {loadingByTool.media ? (
                   <GenerationLoadingCard tool="media" />
                 ) : apiErrorByTool.media ? (
-                  <GenerationErrorCard
-                    error={apiErrorByTool.media}
-                    onOpenSettings={() => setIsKeyModalOpen(true)}
-                  />
+                  <GenerationErrorCard error={apiErrorByTool.media} />
                 ) : mediaResult ? (
                   <MediaResultView
                     result={mediaResult.data}
@@ -653,14 +581,6 @@ export default function App() {
           );
         })}
       </nav>
-
-      <ApiKeyModal
-        isOpen={isKeyModalOpen}
-        savedKey={apiKey}
-        onClose={() => setIsKeyModalOpen(false)}
-        onSave={handleSaveApiKey}
-        onClear={handleClearApiKey}
-      />
 
       <Toast message={toastMessage} />
     </div>

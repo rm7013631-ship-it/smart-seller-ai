@@ -2,7 +2,6 @@ import {
   AlertCircle,
   Film,
   Image as ImageIcon,
-  KeyRound,
   Loader2,
   Package,
   Share2,
@@ -29,7 +28,7 @@ interface ResultCopyProp {
 export function GenerationLoadingCard({ tool }: { tool: ToolId }) {
   const label =
     tool === "listing"
-      ? "Crafting SEO listing with Gemini 3.5 Flash Lite..."
+      ? "Crafting SEO listing with Gemini 3.8 Flash..."
       : tool === "social"
         ? "Writing platform-ready social copy..."
         : "Designing high-converting image & video prompts...";
@@ -72,14 +71,9 @@ export function GenerationLoadingCard({ tool }: { tool: ToolId }) {
 
 export function GenerationErrorCard({
   error,
-  onOpenSettings,
 }: {
   error: ApiErrorState;
-  onOpenSettings: () => void;
 }) {
-  const isKeyError =
-    error.code === "MISSING_API_KEY" || error.code === "INVALID_API_KEY";
-
   return (
     <div
       role="alert"
@@ -87,25 +81,13 @@ export function GenerationErrorCard({
     >
       <div className="flex items-start gap-3">
         <AlertCircle className="w-5 h-5 text-red-700 shrink-0 mt-0.5" aria-hidden="true" />
-        <div className="space-y-3 min-w-0">
-          <div>
-            <h3 className="text-sm font-semibold text-red-900">
-              {isKeyError ? "Gemini API Key Needed" : "Generation Could Not Complete"}
-            </h3>
-            <p className="mt-1 text-sm text-red-800/90 leading-relaxed">
-              {error.message}
-            </p>
-          </div>
-          {isKeyError && (
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-red-700 px-4 py-2 text-xs font-semibold text-white hover:bg-red-800 transition-colors whitespace-nowrap"
-            >
-              <KeyRound className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              Open API Key Settings
-            </button>
-          )}
+        <div className="space-y-1 min-w-0">
+          <h3 className="text-sm font-semibold text-red-900">
+            Generation Could Not Complete
+          </h3>
+          <p className="text-sm text-red-800/90 leading-relaxed">
+            {error.message}
+          </p>
         </div>
       </div>
     </div>
