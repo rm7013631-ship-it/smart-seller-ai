@@ -1,0 +1,6 @@
+{
+  "name": "Smart Seller AI",
+  "description": "E-Commerce & Marketing Assistant for online sellers and digital marketers. Generate SEO product listings, viral social media posts, and high-converting image/video prompts powered by Gemini.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
