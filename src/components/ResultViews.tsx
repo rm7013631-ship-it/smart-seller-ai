@@ -28,7 +28,7 @@ interface ResultCopyProp {
 export function GenerationLoadingCard({ tool }: { tool: ToolId }) {
   const label =
     tool === "listing"
-      ? "Crafting SEO listing with Gemini 3.8 Flash..."
+      ? "Crafting SEO listing with Gemini AI..."
       : tool === "social"
         ? "Writing platform-ready social copy..."
         : "Designing high-converting image & video prompts...";

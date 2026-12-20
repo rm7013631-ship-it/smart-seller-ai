@@ -11,11 +11,13 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const MODEL_CANDIDATES = [
-  "gemini-3.8-flash",
-  "gemini-3.6-flash",
+  "gemini-3.5-flash-lite",
   "gemini-3.1-flash-lite",
+  "gemini-helium",
+  "gemini-3.6-flash",
 ] as const;
 
+const MODEL_TIMEOUT_MS = 15000;
 const PORT = Number(process.env.PORT) || 3000;
 const MAX_FIELD_LEN = 1200;
 
@@ -199,7 +201,7 @@ function buildMediaPromptRequest(payload: Record<string, unknown>) {
   return { systemInstruction, prompt, schema };
 }
 
-function isModelNotFoundError(err: unknown): boolean {
+function isRetryableModelError(err: unknown): boolean {
   const rawMessage = err instanceof Error ? err.message : String(err ?? "");
   const upper = rawMessage.toUpperCase();
   const statusHint =
@@ -208,9 +210,38 @@ function isModelNotFoundError(err: unknown): boolean {
       : undefined;
   return (
     statusHint === 404 ||
+    statusHint === 429 ||
+    statusHint === 500 ||
+    statusHint === 502 ||
+    statusHint === 503 ||
+    statusHint === 504 ||
     upper.includes("NOT_FOUND") ||
-    upper.includes("IS NOT FOUND")
+    upper.includes("IS NOT FOUND") ||
+    upper.includes("HIGH DEMAND") ||
+    upper.includes("UNAVAILABLE") ||
+    upper.includes("OVERLOADED") ||
+    upper.includes("TIMEOUT") ||
+    upper.includes("DEADLINE_EXCEEDED") ||
+    upper.includes("RESOURCE_EXHAUSTED")
   );
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, model: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`TIMEOUT waiting for ${model} after ${ms}ms`));
+    }, ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
 }
 
 function classifyGeminiError(err: unknown): { status: number; code: string; message: string } {
@@ -319,29 +350,31 @@ async function startServer() {
       return;
     }
 
-    const triedNotFound: string[] = [];
+    const triedModels: string[] = [];
+    let lastErr: unknown = null;
 
     for (const model of MODEL_CANDIDATES) {
       try {
-        const interaction = await ai.interactions.create({
-          model,
-          input: spec.prompt,
-          system_instruction: spec.systemInstruction,
-          store: false,
-          response_format: {
-            type: "text",
-            mime_type: "application/json",
-            schema: spec.schema,
-          },
-        });
+        const interaction = await withTimeout(
+          ai.interactions.create({
+            model,
+            input: spec.prompt,
+            system_instruction: spec.systemInstruction,
+            store: false,
+            response_format: {
+              type: "text",
+              mime_type: "application/json",
+              schema: spec.schema,
+            },
+          }),
+          MODEL_TIMEOUT_MS,
+          model
+        );
 
         const rawText = interaction.output_text?.trim() ?? "";
         if (!rawText) {
-          res.status(502).json({
-            code: "EMPTY_RESPONSE",
-            error: "Gemini returned an empty response. Please try again with more descriptive input.",
-          });
-          return;
+          triedModels.push(model);
+          continue;
         }
 
         const cleaned = stripJsonCodeFence(rawText);
@@ -349,11 +382,8 @@ async function startServer() {
         try {
           parsed = JSON.parse(cleaned);
         } catch {
-          res.status(502).json({
-            code: "PARSE_ERROR",
-            error: "Gemini returned an unexpected format. Please click Generate again.",
-          });
-          return;
+          triedModels.push(model);
+          continue;
         }
 
         res.json({
@@ -364,8 +394,12 @@ async function startServer() {
         });
         return;
       } catch (err) {
-        if (isModelNotFoundError(err)) {
-          triedNotFound.push(model);
+        lastErr = err;
+        if (isRetryableModelError(err)) {
+          triedModels.push(model);
+          console.warn(
+            `Model ${model} unavailable (${err instanceof Error ? err.message.slice(0, 120) : "retryable error"}), trying fallback...`
+          );
           continue;
         }
         const mapped = classifyGeminiError(err);
@@ -377,9 +411,10 @@ async function startServer() {
       }
     }
 
-    res.status(404).json({
-      code: "MODEL_NOT_FOUND",
-      error: `None of the configured models (${triedNotFound.join(", ")}) were available. Please try again later.`,
+    const mapped = classifyGeminiError(lastErr);
+    res.status(mapped.status).json({
+      code: mapped.code,
+      error: `${mapped.message} (Tried: ${triedModels.join(", ")})`,
     });
   });
 

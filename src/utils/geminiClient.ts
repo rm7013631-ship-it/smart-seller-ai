@@ -1,9 +1,10 @@
 import type { ToolId } from "../types";
 
 export const MODEL_CANDIDATES = [
-  "gemini-3.8-flash",
-  "gemini-3.6-flash",
+  "gemini-3.5-flash-lite",
   "gemini-3.1-flash-lite",
+  "gemini-helium",
+  "gemini-3.6-flash",
 ] as const;
 
 export const MODEL_NAME = MODEL_CANDIDATES[0];

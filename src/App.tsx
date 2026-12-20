@@ -358,7 +358,7 @@ export default function App() {
             Smart Seller Workspace
           </p>
           <p className="mt-0.5 text-[11px] text-slate-500">
-            Powered by gemini-3.8-flash
+            Powered by Gemini AI
           </p>
         </div>
       </aside>
